@@ -2,6 +2,21 @@
 
 Historical analysis of UK wind generation forecasts and actuals for supported Elexon delivery dates. The configurable cutoff is an application assumption, not a confirmed market deadline; this is not a live electricity-trading system.
 
+**Live production site:** [uk-wind-forecast-analytics.vercel.app](https://uk-wind-forecast-analytics.vercel.app)
+
+The Vercel deployment is protected by Vercel Authentication, so visitors may need access to the project’s Vercel team.
+
+## What the dashboard does
+
+Choose a historical UK decision date and Europe/London cutoff to examine the WINDFOR forecast versions available by that time and FUELHH WIND generation for the following delivery day. The dashboard includes:
+
+- Blue WINDFOR forecast and green FUELHH actual hourly series, with selectable points and forecast publication times.
+- Forecast/actual coverage, expected and missing intervals, and source record/publication counts.
+- Date shortcuts, shareable URLs, an hourly records table, and CSV export with methodology caveats.
+- UK daylight-saving-aware delivery dates, including 23- and 25-hour days.
+
+The chart is explicitly exploratory: matching timestamps do not prove that the two series have the same interval meaning or cover exactly the same wind-generation population. Accuracy scores remain withheld pending confirmation from Elexon. This is historical analysis, not a live trading or decision system.
+
 ## Current status
 
 The React/Vite dashboard calls the FastAPI backend. The backend retrieves historical actuals from FUELHH and publication-versioned wind forecasts from WINDFOR, validates payloads, selects eligible forecasts, aligns values by UTC hourly start, and reports coverage.
@@ -160,9 +175,9 @@ Troubleshooting:
 - If the frontend reports API errors, inspect `docker compose ps` and `docker compose logs backend frontend`. The frontend starts only after the backend health check passes; the proxy target must remain the Compose service name `backend:8000`.
 - To force a clean image rebuild without reusing build cache, run `docker compose build --no-cache` followed by `docker compose up`.
 
-## Public deployment preparation
+## Vercel deployment
 
-The root [`vercel.json`](./vercel.json) configures Vercel Services to deploy the Vite frontend and FastAPI backend together on one origin. Requests under `/api/` route to FastAPI; all other paths route to the frontend. A Vercel preview has been built from this configuration. No separate Render backend or `VITE_API_BASE_URL` is needed for this setup. See [Vercel Services](https://vercel.com/docs/services) and the [Python runtime](https://vercel.com/docs/functions/runtimes/python).
+The production site is [uk-wind-forecast-analytics.vercel.app](https://uk-wind-forecast-analytics.vercel.app). The root [`vercel.json`](./vercel.json) configures Vercel Services to deploy the Vite frontend and FastAPI backend together on one origin: `/api/*` routes to FastAPI and other paths route to the frontend. The production release is on the Git `main` branch; pushing changes to the configured production branch triggers a Vercel deployment. No separate Render backend or `VITE_API_BASE_URL` is needed. See [Vercel Services](https://vercel.com/docs/services) and the [Python runtime](https://vercel.com/docs/functions/runtimes/python).
 
 ### Platform and current cost considerations
 
@@ -183,7 +198,7 @@ No Render service is required for the Vercel deployment. Prices and quotas can c
 
 ### Deployment notes
 
-The repository is connected to Vercel and the preview branch is `copilot/vercel-preview`. Review the plan and project protection settings before sharing the preview; Vercel Authentication may require a team login. Promote to production only after confirming the plan's eligibility and reviewing the deployed frontend/API together. Do not commit `.env` files, Vercel credentials, or provider tokens.
+The repository is connected to Vercel with `main` as its production branch. The production release includes the dashboard improvements and full-stack Vercel Services configuration. Vercel Authentication is enabled, so sharing the link does not necessarily grant public access; visitors may need team sign-in. Vercel reported the production build as Ready with a FastAPI function. That build status does not independently verify every live API response. Check Vercel plan eligibility and usage limits before higher-volume or commercial use. Do not commit `.env` files, Vercel credentials, or provider tokens.
 
 ## API endpoints
 
@@ -219,7 +234,7 @@ Tests use clearly identified deterministic synthetic fixtures, mock Elexon HTTP 
 - The WINDFOR product's unit is identified as MW in Elexon's product documentation, but its stream schema does not define whether each hourly value represents an interval average or a point/other measure, nor whether the exact population matches FUELHH WIND. The dashboard's combined chart is only an exploratory overlay at reported timestamps, clearly marked as unverified; do not treat it as a like-for-like comparison. Keep forecast accuracy metrics disabled pending confirmation from Elexon.
 - The configurable 23:00 Europe/London cutoff is an application assumption, not a confirmed day-ahead market deadline.
 - Forecast retrieval is limited to a 48-hour publication-time lookback. January 2026 default-cutoff selections matched a wider historical response, but Elexon does not specify pagination or an upstream history-completeness guarantee.
-- The Vercel frontend and FastAPI backend are deployed together in a preview. A production deployment has not been made; accuracy metrics remain unavailable until Elexon confirms comparability.
+- The Vercel frontend and FastAPI backend are deployed together in production at [uk-wind-forecast-analytics.vercel.app](https://uk-wind-forecast-analytics.vercel.app). Vercel reported the deployment build as Ready; runtime API responses have not been independently checked in this deployment. Accuracy metrics remain unavailable until Elexon confirms comparability.
 
 ## Assignment readiness
 
@@ -230,7 +245,7 @@ Tests use clearly identified deterministic synthetic fixtures, mock Elexon HTTP 
 | Supported historical decision dates and next-day delivery | PASS (fixture-tested; sampled live checks) | API bounds are metadata-driven; per-date completeness is not guaranteed and is reported in the dashboard. |
 | Quantitative forecast-accuracy evaluation | PARTIAL | Metric formulas are tested, but reported metrics remain unavailable until Elexon confirms the WINDFOR interval statistic and population compatibility. |
 | Docker support | PASS (locally tested) | Both images built, Compose health checks passed, and the frontend-to-backend proxy returned live analysis data. |
-| Vercel deployment | PARTIAL | Vite and FastAPI are configured as Vercel Services and the preview build is ready; production promotion and plan eligibility review remain outstanding. |
+| Vercel deployment | DEPLOYED | Vite and FastAPI are configured as Vercel Services; production build is Ready. Deployment protection is enabled; runtime API behavior and plan eligibility should be checked for the intended audience. |
 | Public GitHub repository | PASS | `MANASVI011/uk-wind-forecast-analytics` is public and the current `main` branch tracks `origin/main`. |
 | Unlisted YouTube demonstration (10 minutes maximum) | ACTION REQUIRED | See [DEMO_SCRIPT.md](./DEMO_SCRIPT.md); recording and upload are not claimed. |
 | Submission form and incognito URL verification | ACTION REQUIRED | Complete the form and verify each submitted URL in a fresh/incognito browser session. |
