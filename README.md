@@ -162,43 +162,28 @@ Troubleshooting:
 
 ## Public deployment preparation
 
-The repository includes configuration for a static Vite frontend on Vercel and the Dockerized FastAPI backend on Render. A Vercel project is now linked to the public GitHub repository with `frontend/` as its root directory. No Render backend has been deployed, and `VITE_API_BASE_URL` is not configured; a Vercel-only preview can render the frontend but cannot retrieve analysis data.
+The root [`vercel.json`](./vercel.json) configures Vercel Services to deploy the Vite frontend and FastAPI backend together on one origin. Requests under `/api/` route to FastAPI; all other paths route to the frontend. A Vercel preview has been built from this configuration. No separate Render backend or `VITE_API_BASE_URL` is needed for this setup. See [Vercel Services](https://vercel.com/docs/services) and the [Python runtime](https://vercel.com/docs/functions/runtimes/python).
 
 ### Platform and current cost considerations
 
-Checked the platforms' official pricing and documentation on 27 October 2026:
+Checked the platforms' official pricing and documentation on 22 December 2026:
 
-- **Vercel Hobby:** $0/month for eligible personal, non-commercial use; Vercel's fair-use policy restricts Hobby to non-commercial personal use. If this hiring assignment/project is considered commercial under Vercel's definition, use Pro at **$20/month**, not Hobby. Usage or taxes may add cost.
-- **Render backend:** the configured Starter web service is **$7/month** according to Render's current compute pricing (512 MB RAM, 0.5 CPU). Render Free is $0 but sleeps after 15 minutes without inbound traffic and Render says Free instances are not for production. The recommended always-on backend uses Starter. Usage beyond included limits and taxes may add cost.
+- **Vercel Services:** available in Beta on all plans. The linked team is on Hobby; confirm the project's eligibility under Vercel's non-commercial-use terms. Function usage is subject to plan quotas and Vercel's compute, invocation, and data-transfer pricing.
+- **Render alternative:** the optional `render.yaml` provisions a paid Starter web service, documented at **$7/month**. This is not required when using the Vercel Services configuration.
 
-Thus estimated baseline is **$7/month** with eligible Vercel Hobby, or **$27/month** with Vercel Pro, before taxes or any additional usage. Prices and plan terms can change; confirm current totals and Vercel Hobby eligibility in each provider's account before creating resources. The Render Blueprint declares a paid Starter service. Creating/deploying it requires a Render account and explicit approval for that recurring cost.
+No Render service is required for the Vercel deployment. Prices and quotas can change; check Vercel's current plan, usage, and Hobby eligibility before production or higher-volume use.
 
 ### Configuration prepared
 
-- Root [`render.yaml`](./render.yaml) describes a Frankfurt Render Docker web service, health-check path `/api/health`, a paid Starter plan, and a dashboard-supplied `CORS_ORIGINS` value. Automatic deploys are disabled until explicitly enabled in the Render dashboard.
-- [`frontend/vercel.json`](./frontend/vercel.json) specifies Vite build settings. The linked Vercel project uses `frontend/` as its root directory.
-- [`frontend/.env.example`](./frontend/.env.example) documents the build-time `VITE_API_BASE_URL`. In Vercel, set it to the backend's public origin, e.g. `https://<render-service>.onrender.com`, with no trailing slash. Vite embeds this value into the static build; changing the variable requires a new deployment.
-- Set Render's `CORS_ORIGINS` to the exact Vercel production origin, e.g. `https://<project>.vercel.app` (comma-separated only if allowing additional known origins). Do not use `*`, include a path, or include a trailing slash. Preview deployments have different origins and are not allowed unless explicitly added. This variable is configuration, not a credential; never commit provider tokens or `.env` files.
-- The backend binds to the platform-provided `PORT` (default `8000` locally) and its Docker health check targets that port. Render's platform health check also calls `/api/health`.
+- Root [`vercel.json`](./vercel.json) defines the frontend and backend service roots, build settings, FastAPI entrypoint, and `/api` routing.
+- The project root in Vercel must be the repository root so the Services configuration can discover both apps. The project is linked to the existing GitHub repository, with `main` as its production branch; feature branches create previews.
+- [`frontend/.env.example`](./frontend/.env.example) documents `VITE_API_BASE_URL` for deployments where the frontend and backend are hosted separately. The same-origin Vercel Services setup leaves it blank.
+- Root [`render.yaml`](./render.yaml) remains available as an alternative standalone backend deployment, but it is not used by the Vercel Services setup.
 - Forecast validation and accuracy-metric safeguards remain in place. The dashboard graph is an explicitly provisional WINDFOR/FUELHH overlay; scores remain withheld until compatibility is confirmed.
 
-### Deployment steps (perform only after account, plan, and cost approval)
+### Deployment notes
 
-1. Review Vercel and Render pricing/terms and confirm whether Vercel Hobby is permitted for this project. Approve the Render Starter recurring charge (currently $7/month) and any applicable Vercel Pro charge (currently $20/month) before provisioning.
-2. Use the existing public repository, `MANASVI011/uk-wind-forecast-analytics`; do not create a duplicate repository. Ensure `.env`, `.env.*` other than example files, `.vercel/`, and credentials remain excluded. Do not add provider tokens to repository files.
-3. In Render, create a Blueprint from that repository and select the root `render.yaml`. Provide `CORS_ORIGINS` when prompted, using the final Vercel origin. Review the paid Starter plan in the final confirmation screen before creating the service. Record the generated backend URL.
-4. In Vercel, import the same repository and set the project root/directory to `frontend`. Select Vite (or use the checked-in `vercel.json` settings), and configure:
-
-   ```text
-   VITE_API_BASE_URL=https://<render-service>.onrender.com
-   ```
-
-   Use the actual backend origin and do not enter a localhost URL. Trigger a deployment only after verifying the Vercel plan and account eligibility.
-5. After Vercel assigns the production domain, add that exact origin to Render's `CORS_ORIGINS`, save the environment update, and manually deploy/restart the backend. Set `autoDeploy` on Render only if automatic deployments are desired and approved.
-6. Verify `https://<render-service>.onrender.com/api/health` returns HTTP 200 and `{"status":"ok","service":"wind-forecast-analytics-api"}`. Open the Vercel site, check browser Network/Console for successful `/api/health` and analysis requests, and confirm no CORS errors. Test an analysis request while remembering that metrics are intentionally unavailable.
-7. Record the verified frontend/backend URLs only after these checks. A frontend preview without a configured backend is not a complete working deployment.
-
-If a deployment fails, inspect Render service events/logs and verify that the container listens on `PORT`, the Render health path is `/api/health`, `VITE_API_BASE_URL` was set before the Vercel build, and `CORS_ORIGINS` exactly matches the deployed site origin.
+The repository is connected to Vercel and the preview branch is `copilot/vercel-preview`. Review the plan and project protection settings before sharing the preview; Vercel Authentication may require a team login. Promote to production only after confirming the plan's eligibility and reviewing the deployed frontend/API together. Do not commit `.env` files, Vercel credentials, or provider tokens.
 
 ## API endpoints
 
@@ -234,7 +219,7 @@ Tests use clearly identified deterministic synthetic fixtures, mock Elexon HTTP 
 - The WINDFOR product's unit is identified as MW in Elexon's product documentation, but its stream schema does not define whether each hourly value represents an interval average or a point/other measure, nor whether the exact population matches FUELHH WIND. The dashboard's combined chart is only an exploratory overlay at reported timestamps, clearly marked as unverified; do not treat it as a like-for-like comparison. Keep forecast accuracy metrics disabled pending confirmation from Elexon.
 - The configurable 23:00 Europe/London cutoff is an application assumption, not a confirmed day-ahead market deadline.
 - Forecast retrieval is limited to a 48-hour publication-time lookback. January 2026 default-cutoff selections matched a wider historical response, but Elexon does not specify pagination or an upstream history-completeness guarantee.
-- The Vercel frontend project is linked, but no full-stack production deployment has been verified. A public backend is still required for analysis data; do not treat a frontend-only preview as a complete service.
+- The Vercel frontend and FastAPI backend are deployed together in a preview. A production deployment has not been made; accuracy metrics remain unavailable until Elexon confirms comparability.
 
 ## Assignment readiness
 
@@ -245,7 +230,7 @@ Tests use clearly identified deterministic synthetic fixtures, mock Elexon HTTP 
 | Supported historical decision dates and next-day delivery | PASS (fixture-tested; sampled live checks) | API bounds are metadata-driven; per-date completeness is not guaranteed and is reported in the dashboard. |
 | Quantitative forecast-accuracy evaluation | PARTIAL | Metric formulas are tested, but reported metrics remain unavailable until Elexon confirms the WINDFOR interval statistic and population compatibility. |
 | Docker support | PASS (locally tested) | Both images built, Compose health checks passed, and the frontend-to-backend proxy returned live analysis data. |
-| Vercel/Render deployment | PARTIAL | Vercel project is linked with the frontend root; Render backend and `VITE_API_BASE_URL` remain unconfigured, so live data is unavailable on a frontend-only deployment. |
+| Vercel deployment | PARTIAL | Vite and FastAPI are configured as Vercel Services and the preview build is ready; production promotion and plan eligibility review remain outstanding. |
 | Public GitHub repository | PASS | `MANASVI011/uk-wind-forecast-analytics` is public and the current `main` branch tracks `origin/main`. |
 | Unlisted YouTube demonstration (10 minutes maximum) | ACTION REQUIRED | See [DEMO_SCRIPT.md](./DEMO_SCRIPT.md); recording and upload are not claimed. |
 | Submission form and incognito URL verification | ACTION REQUIRED | Complete the form and verify each submitted URL in a fresh/incognito browser session. |
