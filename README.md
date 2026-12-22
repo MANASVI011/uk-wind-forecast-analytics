@@ -1,18 +1,20 @@
 # Wind Forecast Analytics
 
-Historical analysis of UK wind generation forecasts for day-ahead purchasing decisions in January 2026. This is an analytics project, not a live electricity-trading system.
+Historical analysis of UK wind generation forecasts and actuals for supported Elexon delivery dates. The configurable cutoff is an application assumption, not a confirmed market deadline; this is not a live electricity-trading system.
 
 ## Current status
 
 The React/Vite dashboard calls the FastAPI backend. The backend retrieves historical actuals from FUELHH and publication-versioned wind forecasts from WINDFOR, validates payloads, selects eligible forecasts, aligns values by UTC hourly start, and reports coverage.
 
-MAE, RMSE, mean bias, and WAPE formulas are implemented and unit tested. Their API values are deliberately `null` and marked unavailable: Elexon's Wind Generation product identifies forecast values in MW, but WINDFOR does not document whether each timestamped hourly value is an hourly average or another hourly measure. Actual hourly averages therefore cannot yet be confirmed as like-for-like. The dashboard displays the forecast in MW and clearly withholds the comparison and accuracy metrics.
+MAE, RMSE, mean bias, and WAPE formulas are implemented and unit tested. Their API values are deliberately `null`: Elexon's Wind Generation product identifies forecast values in MW, but WINDFOR does not document whether each timestamped hourly value is an hourly average or another hourly measure, and exact population comparability with FUELHH WIND is unconfirmed. The dashboard shows both sources as an explicitly exploratory overlay, with point values available on selection; the overlay is not presented as a validated comparison. The dashboard omits the accuracy-metrics section until the definitions are confirmed.
+
+The selectable decision-date range is supplied by `/api/metadata`: it starts at 1 January 2017 and ends two Europe/London calendar days before the current date, allowing the next-day delivery date to elapse. These are conservative supported bounds, not a promise that every upstream interval exists. The dashboard reports coverage and missing hours for each selected delivery date.
 
 ## Architecture
 
 - `frontend/`: React dashboard built with Vite.
 - `backend/app/api/`: validated FastAPI routes and response models.
-- `backend/app/services/elexon_client.py`: bounded HTTP requests, timeouts, response parsing, and a short in-memory response cache.
+- `backend/app/services/elexon_client.py`: bounded HTTP requests, timeouts, response parsing, a short in-memory response cache, and request/result logging for upstream diagnostics.
 - `backend/app/services/analytics_service.py`: upstream validation, duplicate handling, UTC cutoff selection, half-hour-to-hour actual aggregation, interval alignment, and metric formulas.
 - No database is required. The cache is process-local and expires after five minutes.
 
@@ -47,19 +49,22 @@ Both streams return timezone-aware ISO timestamps in observed records (UTC `Z`).
 
 ### Current validation scope
 
-The current automated suite uses mocked/synthetic Elexon responses and exercises every January decision date, including the February 1 delivery boundary. Controlled live smoke checks in this session covered January 1 and January 31 decision dates, including the January 31 delivery boundary and a changed cutoff. This was not a 31-day live upstream run; avoid describing it as independently verified full-month API completeness.
+The automated suite uses mocked/synthetic Elexon responses and covers supported-range validation, timezone conversion, 23- and 25-hour Europe/London delivery days, and January date-boundary behavior. Bounded live checks sampled dates across 2017–2026 and found target forecast hours and actuals in those samples; this was not a daily completeness audit or a guarantee of upstream availability. The dashboard displays coverage and missing intervals for the exact date requested.
 
 The official BMRS/API portal links to [Contact Elexon](https://www.elexon.co.uk/contact/). Use that official contact route to request a written data-definition response (or referral to the responsible BMRS/Insights data owner) for the two compatibility questions above, and clarification of the 23:00 market cutoff if a market deadline is required. The contact page could not be independently read in this environment, so no dedicated mailbox or team name is asserted. No response or confirmation has been received.
 
 ## Selection and matching behavior
 
 - The selected date is the purchasing decision date; delivery is the next Europe/London calendar day. A 31 January decision therefore requests 1 February actuals.
+- Decision-date limits are fetched from `/api/metadata`. The current conservative range is 1 January 2017 through two days before today's Europe/London date. Out-of-range dates are rejected by the API, and individual dates can still have partial or missing upstream data.
 - The configurable default cutoff is 23:00 Europe/London. It is provisional and is not a verified market deadline. The backend converts it to UTC and never selects a forecast published after it.
 - WINDFOR is requested over a bounded 48-hour lookback ending at the cutoff. The latest returned eligible publication is selected independently for each hourly delivery start. The response reports the lookback, publication count, retrieved rows, selected coverage, and missing intervals.
 - The 48-hour window was checked against a wider historical response. For 1–31 January decision dates with the default 23:00 Europe/London cutoff, the wider query returned 24,528 rows across 336 publication times (73 rows per publication). The 48-hour request-range slice returned 18,688 rows across 256 publications (also 73 rows per publication). All 744 next-day hourly delivery starts had a forecast in both sets, and all 744 selected publication timestamps and values were identical between the 48-hour and wider-history selections. This is strong empirical evidence for this month and default cutoff, not a guarantee of upstream completeness, pagination behavior, other cutoff settings, or other periods.
 - FUELHH actual half-hour average-MW records are grouped by UTC hour. The two half-hour values are averaged (not summed); an hour is produced only when both expected half-hour records are present. Missing intervals remain null.
 - Forecast and actual values are joined on the same timezone-aware UTC hourly start. This is a timestamp-matching assumption, not confirmation of interval semantics. The Elexon product establishes MW units and describes hourly forecasts, but does not clarify whether a timestamped WINDFOR MW value is an hourly average. FUELHH's two half-hour average-MW values are averaged (not summed) to produce an hourly average MW. Until Elexon confirms the WINDFOR time basis and population compatibility, the join is not a validated like-for-like comparison, and API metrics remain null.
 - Exact duplicate records are collapsed and counted. Conflicting values for the same actual start or forecast publication/start pair are treated as invalid upstream data and return HTTP 502; they are not silently discarded.
+- The dashboard can encode the selected decision date and cutoff in a shareable URL and export the selected hourly observations, coverage, missing intervals, publication timestamps, and caveat to CSV. The chart uses monotone interpolation only to draw a smooth curve through the original hourly points; it does not smooth, average, or change the values in the table or export. Missing intervals break the curve.
+- Europe/London delivery days crossing daylight-saving changes can contain 23 or 25 UTC hourly intervals; the expected count follows the local calendar day.
 
 ## Accuracy formulas
 
@@ -157,7 +162,7 @@ Troubleshooting:
 
 ## Public deployment preparation
 
-The repository includes configuration for a static Vite frontend on Vercel and the existing Dockerized FastAPI backend on Render. This is deployment preparation only: the existing GitHub repository is public, but no Vercel/Render account was connected and no service was provisioned or deployed.
+The repository includes configuration for a static Vite frontend on Vercel and the Dockerized FastAPI backend on Render. A Vercel project is now linked to the public GitHub repository with `frontend/` as its root directory. No Render backend has been deployed, and `VITE_API_BASE_URL` is not configured; a Vercel-only preview can render the frontend but cannot retrieve analysis data.
 
 ### Platform and current cost considerations
 
@@ -166,16 +171,16 @@ Checked the platforms' official pricing and documentation on 27 October 2026:
 - **Vercel Hobby:** $0/month for eligible personal, non-commercial use; Vercel's fair-use policy restricts Hobby to non-commercial personal use. If this hiring assignment/project is considered commercial under Vercel's definition, use Pro at **$20/month**, not Hobby. Usage or taxes may add cost.
 - **Render backend:** the configured Starter web service is **$7/month** according to Render's current compute pricing (512 MB RAM, 0.5 CPU). Render Free is $0 but sleeps after 15 minutes without inbound traffic and Render says Free instances are not for production. The recommended always-on backend uses Starter. Usage beyond included limits and taxes may add cost.
 
-Thus estimated baseline is **$7/month** with eligible Vercel Hobby, or **$27/month** with Vercel Pro, before taxes or any additional usage. Prices and plan terms can change; confirm current totals and Vercel Hobby eligibility in each provider's account before creating resources. The Render Blueprint declares a paid Starter service. Creating/deploying it requires a Render account and explicit approval for that recurring cost. Vercel deployment requires account credentials and repository access. Do not proceed without authorization.
+Thus estimated baseline is **$7/month** with eligible Vercel Hobby, or **$27/month** with Vercel Pro, before taxes or any additional usage. Prices and plan terms can change; confirm current totals and Vercel Hobby eligibility in each provider's account before creating resources. The Render Blueprint declares a paid Starter service. Creating/deploying it requires a Render account and explicit approval for that recurring cost.
 
 ### Configuration prepared
 
 - Root [`render.yaml`](./render.yaml) describes a Frankfurt Render Docker web service, health-check path `/api/health`, a paid Starter plan, and a dashboard-supplied `CORS_ORIGINS` value. Automatic deploys are disabled until explicitly enabled in the Render dashboard.
-- [`frontend/vercel.json`](./frontend/vercel.json) specifies Vite build settings. Import the `frontend/` directory as the Vercel project root.
+- [`frontend/vercel.json`](./frontend/vercel.json) specifies Vite build settings. The linked Vercel project uses `frontend/` as its root directory.
 - [`frontend/.env.example`](./frontend/.env.example) documents the build-time `VITE_API_BASE_URL`. In Vercel, set it to the backend's public origin, e.g. `https://<render-service>.onrender.com`, with no trailing slash. Vite embeds this value into the static build; changing the variable requires a new deployment.
 - Set Render's `CORS_ORIGINS` to the exact Vercel production origin, e.g. `https://<project>.vercel.app` (comma-separated only if allowing additional known origins). Do not use `*`, include a path, or include a trailing slash. Preview deployments have different origins and are not allowed unless explicitly added. This variable is configuration, not a credential; never commit provider tokens or `.env` files.
 - The backend binds to the platform-provided `PORT` (default `8000` locally) and its Docker health check targets that port. Render's platform health check also calls `/api/health`.
-- Forecast validation and metric/chart safeguards are unchanged; metrics remain withheld until compatibility is confirmed.
+- Forecast validation and accuracy-metric safeguards remain in place. The dashboard graph is an explicitly provisional WINDFOR/FUELHH overlay; scores remain withheld until compatibility is confirmed.
 
 ### Deployment steps (perform only after account, plan, and cost approval)
 
@@ -191,15 +196,16 @@ Thus estimated baseline is **$7/month** with eligible Vercel Hobby, or **$27/mon
    Use the actual backend origin and do not enter a localhost URL. Trigger a deployment only after verifying the Vercel plan and account eligibility.
 5. After Vercel assigns the production domain, add that exact origin to Render's `CORS_ORIGINS`, save the environment update, and manually deploy/restart the backend. Set `autoDeploy` on Render only if automatic deployments are desired and approved.
 6. Verify `https://<render-service>.onrender.com/api/health` returns HTTP 200 and `{"status":"ok","service":"wind-forecast-analytics-api"}`. Open the Vercel site, check browser Network/Console for successful `/api/health` and analysis requests, and confirm no CORS errors. Test an analysis request while remembering that metrics are intentionally unavailable.
-7. Record the verified frontend/backend URLs only after these checks. No public deployment URL is available yet.
+7. Record the verified frontend/backend URLs only after these checks. A frontend preview without a configured backend is not a complete working deployment.
 
 If a deployment fails, inspect Render service events/logs and verify that the container listens on `PORT`, the Render health path is `/api/health`, `VITE_API_BASE_URL` was set before the Vercel build, and `CORS_ORIGINS` exactly matches the deployed site origin.
 
 ## API endpoints
 
-The three analysis endpoints accept `decision_date=YYYY-MM-DD` and optional local `cutoff_time=HH:MM` (default `23:00`). Dates outside January 2026 are rejected.
+The three analysis endpoints accept `decision_date=YYYY-MM-DD` within the supported range and optional local `cutoff_time=HH:MM` (default `23:00`). Dates outside the current range are rejected.
 
 - `GET /api/health` — confirms the API is running.
+- `GET /api/metadata` — reports supported decision-date bounds, cutoff timezone/default, and coverage caveats.
 - `GET /api/forecast` — selected historical forecast values and publication timestamps.
 - `GET /api/comparison` — forecast/actual timestamp-aligned hourly records, null gaps, and coverage.
 - `GET /api/metrics` — metric values, observation count, and coverage. Metric values are currently null with `metrics_available=false` because the interval basis and population compatibility have not been verified.
@@ -216,6 +222,8 @@ pytest -q
 ```bash
 cd frontend
 npm run build
+npx playwright install chromium
+npm run test:e2e
 npm audit --audit-level=moderate
 ```
 
@@ -223,10 +231,10 @@ Tests use clearly identified deterministic synthetic fixtures, mock Elexon HTTP 
 
 ## Known limitations
 
-- The WINDFOR product's unit is identified as MW in Elexon's product documentation, but its stream schema does not define whether each hourly value represents an interval average or a point/other measure, nor whether the exact population matches FUELHH WIND. Keep forecast accuracy metrics and the combined forecast-versus-actual chart disabled pending confirmation from Elexon.
+- The WINDFOR product's unit is identified as MW in Elexon's product documentation, but its stream schema does not define whether each hourly value represents an interval average or a point/other measure, nor whether the exact population matches FUELHH WIND. The dashboard's combined chart is only an exploratory overlay at reported timestamps, clearly marked as unverified; do not treat it as a like-for-like comparison. Keep forecast accuracy metrics disabled pending confirmation from Elexon.
 - The configurable 23:00 Europe/London cutoff is an application assumption, not a confirmed day-ahead market deadline.
 - Forecast retrieval is limited to a 48-hour publication-time lookback. January 2026 default-cutoff selections matched a wider historical response, but Elexon does not specify pagination or an upstream history-completeness guarantee.
-- Production deployment configuration is prepared but not applied. The repository is public on GitHub, but no deployment has been created or verified.
+- The Vercel frontend project is linked, but no full-stack production deployment has been verified. A public backend is still required for analysis data; do not treat a frontend-only preview as a complete service.
 
 ## Assignment readiness
 
@@ -234,10 +242,10 @@ Tests use clearly identified deterministic synthetic fixtures, mock Elexon HTTP 
 |---|---|---|
 | React frontend and Python API | PASS | Vite/React dashboard and FastAPI endpoints are included. |
 | FUELHH wind actuals and WINDFOR forecasts | PASS | Bounded Elexon stream requests, validation, cutoff selection, and coverage reporting are implemented. |
-| January 2026 decision dates and correct next-day delivery | PASS (fixture-tested) | Automated tests cover all 31 decision dates, including 31 January to 1 February. |
+| Supported historical decision dates and next-day delivery | PASS (fixture-tested; sampled live checks) | API bounds are metadata-driven; per-date completeness is not guaranteed and is reported in the dashboard. |
 | Quantitative forecast-accuracy evaluation | PARTIAL | Metric formulas are tested, but reported metrics remain unavailable until Elexon confirms the WINDFOR interval statistic and population compatibility. |
 | Docker support | PASS (locally tested) | Both images built, Compose health checks passed, and the frontend-to-backend proxy returned live analysis data. |
-| Vercel/Heroku deployment | PARTIAL | Vercel and Render configuration and instructions are prepared; no public service has been deployed or verified. |
+| Vercel/Render deployment | PARTIAL | Vercel project is linked with the frontend root; Render backend and `VITE_API_BASE_URL` remain unconfigured, so live data is unavailable on a frontend-only deployment. |
 | Public GitHub repository | PASS | `MANASVI011/uk-wind-forecast-analytics` is public and the current `main` branch tracks `origin/main`. |
 | Unlisted YouTube demonstration (10 minutes maximum) | ACTION REQUIRED | See [DEMO_SCRIPT.md](./DEMO_SCRIPT.md); recording and upload are not claimed. |
 | Submission form and incognito URL verification | ACTION REQUIRED | Complete the form and verify each submitted URL in a fresh/incognito browser session. |

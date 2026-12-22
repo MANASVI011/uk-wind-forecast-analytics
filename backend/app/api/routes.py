@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from app.schemas import (
     AnalysisMetadata,
+    AnalysisLimitsResponse,
     ComparisonResponse,
     ErrorResponse,
     ForecastPoint,
@@ -19,6 +20,7 @@ from app.services.analytics_service import (
     Analysis,
     AnalyticsService,
     DataValidationError,
+    supported_decision_date_range,
 )
 from app.services.elexon_client import ElexonApiError
 
@@ -38,6 +40,23 @@ HOURLY_AGGREGATION = (
 @router.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
     return HealthResponse(status="ok", service="wind-forecast-analytics-api")
+
+
+@router.get("/metadata", response_model=AnalysisLimitsResponse)
+def metadata() -> AnalysisLimitsResponse:
+    earliest, latest = supported_decision_date_range()
+    return AnalysisLimitsResponse(
+        decision_date_from=earliest,
+        decision_date_to=latest,
+        default_cutoff_time=time(23, 0),
+        date_range_note=(
+            "The date bounds are based on bounded Elexon history checks, not a "
+            "guarantee that every interval is present. Data coverage and missing "
+            "intervals are reported for each analysis. The latest selectable "
+            "decision date is two days before today's Europe/London date so "
+            "the next-day delivery date has elapsed."
+        ),
+    )
 
 
 def _get_analysis(decision_date: date, cutoff_time: time):
@@ -73,6 +92,7 @@ def _metadata(analysis: Analysis) -> dict:
         decision_date=analysis.decision_date,
         delivery_date=analysis.delivery_date,
         cutoff_at=analysis.cutoff_at,
+        data_retrieved_at=analysis.data_retrieved_at,
         cutoff_assumption=CUTOFF_ASSUMPTION,
         expected_hourly_intervals=expected,
         forecast_publications_considered=analysis.publication_count,
@@ -95,7 +115,7 @@ def _metadata(analysis: Analysis) -> dict:
 
 @router.get("/forecast", response_model=ForecastResponse)
 def forecast(
-    decision_date: date = Query(..., description="Purchasing decision date in January 2026"),
+    decision_date: date = Query(..., description="Purchasing decision date within the supported history range"),
     cutoff_time: time = Query(
         default=time(23, 0),
         description="Latest eligible publication time in Europe/London; provisional default 23:00",
@@ -118,7 +138,7 @@ def forecast(
 
 @router.get("/comparison", response_model=ComparisonResponse)
 def comparison(
-    decision_date: date = Query(..., description="Purchasing decision date in January 2026"),
+    decision_date: date = Query(..., description="Purchasing decision date within the supported history range"),
     cutoff_time: time = Query(
         default=time(23, 0),
         description="Latest eligible publication time in Europe/London; provisional default 23:00",
@@ -142,7 +162,7 @@ def comparison(
 
 @router.get("/metrics", response_model=MetricsResponse)
 def metrics(
-    decision_date: date = Query(..., description="Purchasing decision date in January 2026"),
+    decision_date: date = Query(..., description="Purchasing decision date within the supported history range"),
     cutoff_time: time = Query(
         default=time(23, 0),
         description="Latest eligible publication time in Europe/London; provisional default 23:00",

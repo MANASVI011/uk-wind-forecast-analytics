@@ -15,6 +15,7 @@ from app.services.elexon_client import ElexonApiError, ElexonClient
 UTC = timezone.utc
 LONDON = ZoneInfo("Europe/London")
 FORECAST_LOOKBACK = timedelta(hours=48)
+MIN_SUPPORTED_DECISION_DATE = date(2017, 1, 1)
 FORECAST_UNIT_CONFIRMED = True
 INTERVAL_ALIGNMENT_CONFIRMED = False
 COMPATIBILITY_LIMITATION = (
@@ -25,6 +26,13 @@ COMPATIBILITY_LIMITATION = (
     "basis is not yet verified as like-for-like, so accuracy metrics remain "
     "withheld."
 )
+
+
+def supported_decision_date_range(
+    local_today: date | None = None,
+) -> tuple[date, date]:
+    latest = (local_today or datetime.now(LONDON).date()) - timedelta(days=2)
+    return MIN_SUPPORTED_DECISION_DATE, latest
 
 
 class DataValidationError(Exception):
@@ -59,6 +67,7 @@ class Analysis:
     decision_date: date
     delivery_date: date
     cutoff_at: datetime
+    data_retrieved_at: datetime
     expected_intervals: int
     forecast: list[ForecastRecord]
     actual: dict[datetime, float]
@@ -266,8 +275,12 @@ class AnalyticsService:
         self._lock = RLock()
 
     def analyze(self, decision_date: date, cutoff_time: time) -> Analysis:
-        if decision_date.year != 2026 or decision_date.month != 1:
-            raise ValueError("decision_date must be within January 2026.")
+        earliest, latest = supported_decision_date_range()
+        if not earliest <= decision_date <= latest:
+            raise ValueError(
+                f"decision_date must be between {earliest.isoformat()} and "
+                f"{latest.isoformat()}; the delivery date must have elapsed."
+            )
         if cutoff_time.tzinfo is not None:
             raise ValueError("cutoff_time must be a local Europe/London clock time without an offset.")
 
@@ -288,6 +301,7 @@ class AnalyticsService:
 
         actual_payload = self.client.get_actuals(delivery_date)
         forecast_payload = self.client.get_forecasts(publication_from, cutoff_at)
+        data_retrieved_at = datetime.now(UTC)
         actual_records, actual_duplicates, filtered_non_wind = parse_actuals(actual_payload)
         forecast_records, forecast_duplicates = parse_forecasts(forecast_payload)
         actual_wind_records_retrieved = len(actual_records) + actual_duplicates
@@ -354,6 +368,7 @@ class AnalyticsService:
             decision_date=decision_date,
             delivery_date=delivery_date,
             cutoff_at=cutoff_at,
+            data_retrieved_at=data_retrieved_at,
             expected_intervals=len(expected_hours),
             forecast=selected_forecasts,
             actual=actual_hourly,

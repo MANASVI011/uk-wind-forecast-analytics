@@ -17,6 +17,7 @@ from app.services.analytics_service import (
     calculate_metrics,
     parse_actuals,
     parse_forecasts,
+    supported_decision_date_range,
 )
 from app.services.elexon_client import ElexonApiError, ElexonClient
 
@@ -25,20 +26,25 @@ LONDON = ZoneInfo("Europe/London")
 UTC = timezone.utc
 
 
-def actual_payload(delivery: date, half_hours: int = 48) -> list[dict]:
+def actual_payload(delivery: date, half_hours: int | None = None) -> list[dict]:
     """Deterministic synthetic records for tests; not downloaded Elexon observations."""
-    start = datetime.combine(delivery, time.min, tzinfo=UTC)
+    starts = [
+        hour + timedelta(minutes=minute)
+        for hour in _delivery_hours(delivery)
+        for minute in (0, 30)
+    ]
+    record_count = len(starts) if half_hours is None else half_hours
     return [
         {
             "dataset": "FUELHH",
-            "publishTime": (start + timedelta(minutes=30 * (index + 1))).isoformat(),
-            "startTime": (start + timedelta(minutes=30 * index)).isoformat(),
+            "publishTime": (start + timedelta(minutes=30)).isoformat(),
+            "startTime": start.isoformat(),
             "settlementDate": delivery.isoformat(),
             "settlementPeriod": index + 1,
             "fuelType": "WIND",
             "generation": 100 + index,
         }
-        for index in range(half_hours)
+        for index, start in enumerate(starts[:record_count])
     ]
 
 
@@ -48,15 +54,14 @@ def forecast_payload(
     generation: float = 120,
 ) -> list[dict]:
     """Deterministic synthetic hourly forecast records for tests."""
-    start = datetime.combine(delivery, time.min, tzinfo=UTC)
     return [
         {
             "dataset": "WINDFOR",
             "publishTime": publication.isoformat(),
-            "startTime": (start + timedelta(hours=hour)).isoformat(),
+            "startTime": start.isoformat(),
             "generation": generation + hour,
         }
-        for hour in range(24)
+        for hour, start in enumerate(_delivery_hours(delivery))
     ]
 
 
@@ -84,6 +89,18 @@ def test_health_returns_success() -> None:
         "status": "ok",
         "service": "wind-forecast-analytics-api",
     }
+
+
+def test_metadata_exposes_supported_historical_range() -> None:
+    response = client.get("/api/metadata")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["decision_date_from"] == "2017-01-01"
+    assert date.fromisoformat(body["decision_date_to"]) == supported_decision_date_range()[1]
+    assert body["cutoff_timezone"] == "Europe/London"
+    assert body["default_cutoff_time"] == "23:00:00"
+    assert "coverage" in body["date_range_note"]
 
 
 def test_local_frontend_origin_is_allowed_by_cors() -> None:
@@ -343,11 +360,51 @@ def test_london_daylight_saving_delivery_day_has_23_utc_intervals() -> None:
     assert hours[0] == datetime(2026, 3, 29, 0, 0, tzinfo=UTC)
 
 
-def test_january_request_date_validation() -> None:
+def test_london_daylight_saving_delivery_day_has_25_utc_intervals() -> None:
+    hours = _delivery_hours(date(2026, 10, 25))
+    local_starts = [hour.astimezone(LONDON).strftime("%H:%M") for hour in hours]
+
+    assert len(hours) == 25
+    assert local_starts.count("01:00") == 2
+
+
+def test_summer_cutoff_is_converted_from_london_clock_to_utc() -> None:
+    analysis = AnalyticsService(FakeElexonClient([], [])).analyze(
+        date(2026, 7, 10), time(23, 0)
+    )
+
+    assert analysis.cutoff_at == datetime(2026, 7, 10, 22, 0, tzinfo=UTC)
+
+
+def test_supported_date_range_includes_verified_history_and_excludes_incomplete_day() -> None:
+    earliest, latest = supported_decision_date_range(local_today=date(2026, 1, 5))
+
+    assert earliest == date(2017, 1, 1)
+    assert latest == date(2026, 1, 3)
+
+
+def test_non_january_historical_date_is_analyzed_with_real_day_length() -> None:
+    delivery = date(2026, 3, 29)
+    publication = datetime(2026, 3, 28, 22, 30, tzinfo=UTC)
+    analysis = AnalyticsService(
+        FakeElexonClient(
+            actual_payload(delivery),
+            forecast_payload(delivery, publication),
+        )
+    ).analyze(date(2026, 3, 28), time(23, 0))
+
+    assert analysis.delivery_date == delivery
+    assert analysis.expected_intervals == 23
+    assert analysis.aligned_count == 23
+
+
+def test_date_range_validation_rejects_dates_outside_supported_bounds() -> None:
     service = AnalyticsService(FakeElexonClient([], []))
 
-    with pytest.raises(ValueError, match="January 2026"):
-        service.analyze(date(2026, 2, 1), time(23, 0))
+    with pytest.raises(ValueError, match="between 2017-01-01"):
+        service.analyze(date(2016, 12, 31), time(23, 0))
+    with pytest.raises(ValueError, match="delivery date must have elapsed"):
+        service.analyze(date(2099, 1, 1), time(23, 0))
     with pytest.raises(ValueError, match="without an offset"):
         service.analyze(
             date(2026, 1, 1),
@@ -454,6 +511,7 @@ def test_api_reports_mw_unit_but_withholds_metrics_for_interval_uncertainty(
     assert response.status_code == 200
     body = response.json()
     assert body["delivery_date"] == "2026-01-02"
+    assert datetime.fromisoformat(body["data_retrieved_at"]).tzinfo is not None
     assert body["aligned_observation_count"] == 24
     assert body["observation_count"] == 24
     assert body["forecast_unit_verified"] is True
@@ -486,6 +544,11 @@ def test_api_validates_date_and_maps_upstream_failure(
     response = client.get(
         "/api/forecast",
         params={"decision_date": "2026-01-01", "cutoff_time": "25:00"},
+    )
+    assert response.status_code == 422
+    response = client.get(
+        "/api/forecast",
+        params={"decision_date": "2016-12-31"},
     )
     assert response.status_code == 422
 

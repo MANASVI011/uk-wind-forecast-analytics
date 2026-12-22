@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timezone
 from threading import RLock
 from time import monotonic
@@ -8,6 +9,7 @@ from typing import Any
 import httpx
 
 API_BASE_URL = "https://data.elexon.co.uk/bmrs/api/v1/datasets/"
+logger = logging.getLogger(__name__)
 
 
 class ElexonApiError(Exception):
@@ -39,27 +41,44 @@ class ElexonClient:
         with self._lock:
             cached = self._cache.get(key)
             if cached and cached[0] > monotonic():
+                logger.debug("Using cached Elexon %s response", dataset)
                 return cached[1]
+            started_at = monotonic()
             try:
                 response = self._http.get(f"{dataset}/stream", params=params)
                 response.raise_for_status()
             except httpx.TimeoutException as error:
+                logger.warning("Elexon %s request timed out", dataset)
                 raise ElexonApiError(dataset, f"Elexon {dataset} request timed out.") from error
             except httpx.HTTPStatusError as error:
+                logger.warning(
+                    "Elexon %s request returned HTTP %s",
+                    dataset,
+                    error.response.status_code,
+                )
                 raise ElexonApiError(
                     dataset,
                     f"Elexon {dataset} returned HTTP {error.response.status_code}.",
                     error.response.status_code,
                 ) from error
             except httpx.RequestError as error:
+                logger.warning("Could not reach Elexon %s", dataset)
                 raise ElexonApiError(dataset, f"Could not reach Elexon {dataset}.") from error
             try:
                 payload = response.json()
             except ValueError as error:
+                logger.warning("Elexon %s returned invalid JSON", dataset)
                 raise ElexonApiError(dataset, f"Elexon {dataset} returned invalid JSON.") from error
             if not isinstance(payload, list):
+                logger.warning("Elexon %s response was not a JSON array", dataset)
                 raise ElexonApiError(dataset, f"Elexon {dataset} response must be a JSON array.")
             self._cache[key] = (monotonic() + self._cache_ttl_seconds, payload)
+            logger.info(
+                "Retrieved %d Elexon %s records in %.3f seconds",
+                len(payload),
+                dataset,
+                monotonic() - started_at,
+            )
             return payload
 
     def get_actuals(self, delivery_date: date) -> list[dict[str, Any]]:

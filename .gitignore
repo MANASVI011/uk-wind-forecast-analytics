@@ -10,6 +10,8 @@ node_modules/
 dist/
 .vite/
 .vercel/
+frontend/playwright-report/
+frontend/test-results/
 
 # Environment and local tooling
 .env

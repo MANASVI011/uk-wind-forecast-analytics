@@ -56,6 +56,10 @@ export function getHealth() {
   return request("health");
 }
 
+export function getMetadata() {
+  return request("metadata");
+}
+
 export function getForecast(decisionDate, cutoffTime) {
   return request("forecast", {
     decision_date: decisionDate,

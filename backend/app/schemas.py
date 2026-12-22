@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Literal
 
 from pydantic import BaseModel
@@ -7,6 +7,14 @@ from pydantic import BaseModel
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     service: str
+
+
+class AnalysisLimitsResponse(BaseModel):
+    decision_date_from: date
+    decision_date_to: date
+    cutoff_timezone: Literal["Europe/London"] = "Europe/London"
+    default_cutoff_time: time
+    date_range_note: str
 
 
 class ErrorResponse(BaseModel):
@@ -32,6 +40,7 @@ class AnalysisMetadata(BaseModel):
     decision_date: date
     delivery_date: date
     cutoff_at: datetime
+    data_retrieved_at: datetime
     cutoff_timezone: Literal["Europe/London"] = "Europe/London"
     cutoff_assumption: str
     expected_hourly_intervals: int
